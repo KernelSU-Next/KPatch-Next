@@ -5,6 +5,7 @@
 
 #include <hotpatch.h>
 #include <cache.h>
+#include <common.h>
 #include <ksyms.h>
 #include <symbol.h>
 #include <pgtable.h>
@@ -21,6 +22,16 @@ static uintptr_t *alias_entry = 0;
 static uintptr_t alias_pte = 0;
 
 int kfunc_def(aarch64_insn_patch_text_nosync)(void *addr, uint32_t insn) = 0;
+
+/*
+ * Legacy (Linux 4.14 and below): avoid feeding a vmalloc alias_page into
+ * aarch64_insn_patch_text_nosync(), whose patch_map() resolves via
+ * virt_to_page() and writes to a bogus physical page on <= 4.14.
+ */
+static bool hotpatch_use_legacy(void)
+{
+    return kver < VERSION(4, 15, 0);
+}
 
 static void modify_entry_kernel(uintptr_t va, uintptr_t *entry, uintptr_t value)
 {
@@ -45,7 +56,7 @@ int hotpatch_nosync(void *addr, uint32_t value)
 {
     uintptr_t tp = (uintptr_t)addr;
     if (tp & 0x3) return -EINVAL;
-    if (kfunc(aarch64_insn_patch_text_nosync) && alias_pte) {
+    if (!hotpatch_use_legacy() && kfunc(aarch64_insn_patch_text_nosync) && alias_pte) {
         // todo: fixmap
         uintptr_t phys = pgtable_phys_kernel(tp);
         if (!phys) return -EFAULT;

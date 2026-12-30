@@ -66,9 +66,22 @@ static void flush_icache_all(void)
     asm volatile("isb" : : : "memory");
 }
 
+// The map region is relocated to a different kernel address at boot, so no
+// `bl` may leave the region. Copy with a volatile byte loop so GCC 14 does
+// not lower `*data = *get_data()` to an out-of-section memcpy() call.
+static __noinline void copy_map_data(map_data_t *dst)
+{
+    const map_data_t *src = get_data();
+    volatile unsigned char *d = (volatile unsigned char *)dst;
+    const volatile unsigned char *s = (const volatile unsigned char *)src;
+    for (unsigned int i = 0; i < sizeof(map_data_t); i++) {
+        d[i] = s[i];
+    }
+}
+
 static __noinline void mem_proc(map_data_t *data)
 {
-	*data = *get_data();
+    copy_map_data(data);
     uint64_t kernel_va = get_kva();
 
     // relocation
@@ -151,10 +164,11 @@ static uint64_t __noinline get_or_create_pte(map_data_t *data, uint64_t va, uint
             if (lv != 3) {
                 pxd_pa = memblock_phys_alloc_try_nid(page_size, page_size, 0);
                 alloc_flag = 1;
+                pxd_desc = pxd_pa | 0x3;
             } else {
                 pxd_pa = pa;
+                pxd_desc = (pxd_pa) | attr_prot;
             }
-            pxd_desc = (pxd_pa) | attr_prot;
             *((uint64_t *)pxd_entry_va) = pxd_desc;
         }
         pxd_va = phys_to_lm(data, pxd_pa);

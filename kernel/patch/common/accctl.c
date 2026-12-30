@@ -71,6 +71,7 @@ int set_all_allow_sctx(const char *sctx)
 int commit_kernel_su()
 {
     struct cred *new = prepare_kernel_cred(0);
+    if (!new) return -ENOMEM;
     set_security_override(new, all_allow_sid);
     return commit_creds(new);
 }
@@ -89,7 +90,7 @@ int commit_common_su(uid_t to_uid, const char *sctx)
     struct thread_info *thi = current_thread_info();
     thi->flags &= ~(_TIF_SECCOMP);
 
-    if (task_struct_offset.comm_offset > 0) {
+    if (task_struct_offset.seccomp_offset > 0) {
         struct seccomp *seccomp = (struct seccomp *)((uintptr_t)task + task_struct_offset.seccomp_offset);
         seccomp->mode = SECCOMP_MODE_DISABLED;
         // only be called when the task is exiting, so no barriers

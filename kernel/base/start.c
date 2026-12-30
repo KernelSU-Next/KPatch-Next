@@ -329,16 +329,36 @@ static void restore_map()
     uint64_t end = start + start_preset.map_backup_len;
     log_boot("Restore: %llx, %llx\n", start, end);
 
-    for (uint64_t i = start; i < align_ceil(end, page_size); i += page_size) {
+    uint64_t table_pa_mask = (((1ul << (48 - page_shift)) - 1) << page_shift);
+    for (uint64_t i = align_floor(start, page_size); i < align_ceil(end, page_size); i += page_size) {
         uint64_t *pte = pgtable_entry_kernel(i);
         uint64_t orig = *pte;
-        *pte = (orig | PTE_DBM) & ~PTE_RDONLY;
-        flush_tlb_kernel_page(i);
-        for (uint64_t j = i; j >= start && j < end && j < i + page_size; j += 8) {
-            *(uint64_t *)j = *(uint64_t *)(start_preset.map_backup + (j - start));
+        uint64_t rw = (orig | PTE_DBM) & ~PTE_RDONLY;
+        if (pte_valid_cont(orig)) {
+            uint64_t prot = rw & ~table_pa_mask;
+            uint64_t *p = (uint64_t *)((uintptr_t)pte & ~(sizeof(pte) * CONT_PTES - 1));
+            for (int k = 0; k < CONT_PTES; ++k, ++p)
+                *p = (*p & table_pa_mask) | prot;
+            flush_tlb_kernel_range(i & CONT_PTE_MASK, (i & CONT_PTE_MASK) + CONT_PTES * page_size);
+        } else {
+            *pte = rw;
+            flush_tlb_kernel_page(i);
         }
-        *pte = orig;
-        flush_tlb_kernel_page(i);
+        uint64_t copy_start = i < start ? start : i;
+        uint64_t copy_end = (i + page_size) < end ? (i + page_size) : end;
+        for (uint64_t j = copy_start; j + 4 <= copy_end; j += 4) {
+            *(uint32_t *)j = *(uint32_t *)(start_preset.map_backup + (j - start));
+        }
+        if (pte_valid_cont(orig)) {
+            uint64_t prot = orig & ~table_pa_mask;
+            uint64_t *p = (uint64_t *)((uintptr_t)pte & ~(sizeof(pte) * CONT_PTES - 1));
+            for (int k = 0; k < CONT_PTES; ++k, ++p)
+                *p = (*p & table_pa_mask) | prot;
+            flush_tlb_kernel_range(i & CONT_PTE_MASK, (i & CONT_PTE_MASK) + CONT_PTES * page_size);
+        } else {
+            *pte = orig;
+            flush_tlb_kernel_page(i);
+        }
     }
     flush_icache_all();
 }
